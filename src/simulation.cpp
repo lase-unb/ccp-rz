@@ -19,12 +19,12 @@
 #include <cmath>
 
 namespace {
-    auto maxwellian_emitter(double t, double lx, double ly, double m) {
-        return [t, lx, ly, m](spark::core::Vec<3>& v, spark::core::Vec<2>& x) {
-            x.x = lx * spark::random::uniform();
+    auto maxwellian_emitter(double t, double lz, double lr, double m) {
+        return [t, lz, lr, m](spark::core::Vec<3>& v, spark::core::Vec<2>& x) {
+            x.x = lz * spark::random::uniform();
 
             const double rmin = 0.0;
-            const double rmax = ly;
+            const double rmax = lr;
             const double U = spark::random::uniform();
             const double r2 = rmin * rmin + (rmax * rmax - rmin * rmin) * U;
             x.y = std::sqrt(r2);
@@ -48,8 +48,8 @@ void Simulation::run() {
     auto ion_collisions = load_ion_collisions();
 
     em::CylindricalPoissonSolver::DomainProp domain_prop;
-    domain_prop.extents = {static_cast<int>(parameters_.nx), static_cast<int>(parameters_.ny)};
-    domain_prop.dx = {parameters_.dx, parameters_.dy};
+    domain_prop.extents = {static_cast<int>(parameters_.nz), static_cast<int>(parameters_.nr)};
+    domain_prop.dx = {parameters_.dz, parameters_.dr};
 
     events().notify(Event::Start, state_);
 
@@ -58,29 +58,29 @@ void Simulation::run() {
     regions.push_back(em::CylindricalPoissonSolver::Region{
         em::CellType::BoundaryNeumann,
         {1, 0},
-        {static_cast<int>(parameters_.nx - 2), 0},
+        {static_cast<int>(parameters_.nz - 2), 0},
         []() { return 0.0; }
     });
     
     regions.push_back(em::CylindricalPoissonSolver::Region{
         em::CellType::BoundaryNeumann,
-        {1, static_cast<int>(parameters_.ny - 1)},
-        {static_cast<int>(parameters_.nx - 2), static_cast<int>(parameters_.ny - 1)},
+        {1, static_cast<int>(parameters_.nr - 1)},
+        {static_cast<int>(parameters_.nz - 2), static_cast<int>(parameters_.nr - 1)},
         []() { return 0.0; }
     });
 
     regions.push_back(em::CylindricalPoissonSolver::Region{
         em::CellType::BoundaryDirichlet,
         {0, 0},
-        {0, static_cast<int>(parameters_.ny - 1)},
+        {0, static_cast<int>(parameters_.nr - 1)},
         []() { return 0.0; }
     });
 
     double boundary_voltage = 0.0;
     regions.push_back(em::CylindricalPoissonSolver::Region{
         em::CellType::BoundaryDirichlet,
-        {static_cast<int>(parameters_.nx - 1), 0},
-        {static_cast<int>(parameters_.nx - 1), static_cast<int>(parameters_.ny - 1)}, 
+        {static_cast<int>(parameters_.nz - 1), 0},
+        {static_cast<int>(parameters_.nz - 1), static_cast<int>(parameters_.nr - 1)},
         [&boundary_voltage]() { return boundary_voltage; }
     });
 
@@ -142,7 +142,7 @@ void Simulation::run() {
 }
 
 void Simulation::reduce_rho() {
-    const auto k = constants::e * parameters_.particle_weight / (parameters_.dx * parameters_.dx);
+    const auto k = constants::e * parameters_.particle_weight / (parameters_.dz * parameters_.dz);
 
     auto* rho_ptr = rho_field_.data_ptr();
     auto* ne = electron_density_.data_ptr();
@@ -160,30 +160,30 @@ Events<Simulation::Event, Simulation::EventAction>& Simulation::events() {
 void Simulation::set_initial_conditions() {
     electrons_ = spark::particle::ChargedSpecies<2, 3>(-spark::constants::e, spark::constants::m_e);
     electrons_.add(parameters_.n_initial,
-         maxwellian_emitter(parameters_.te, parameters_.lx, parameters_.ly,
+         maxwellian_emitter(parameters_.te, parameters_.lz, parameters_.lr,
              spark::constants::m_e));
 
         ions_ = spark::particle::ChargedSpecies<2, 3>(spark::constants::e, parameters_.m_he);
     ions_.add(parameters_.n_initial,
-        maxwellian_emitter(parameters_.ti, parameters_.lx, parameters_.ly, parameters_.m_he));
+        maxwellian_emitter(parameters_.ti, parameters_.lz, parameters_.lr, parameters_.m_he));
 
-    electron_density_ = spark::spatial::UniformGrid<2>({parameters_.lx, parameters_.ly},
-                                                      {parameters_.nx, parameters_.ny});
-    ion_density_ = spark::spatial::UniformGrid<2>({parameters_.lx, parameters_.ly},
-                                                 {parameters_.nx, parameters_.ny});
-    rho_field_ = spark::spatial::UniformGrid<2>({parameters_.lx, parameters_.ly},
-                                               {parameters_.nx, parameters_.ny});
-    phi_field_ = spark::spatial::UniformGrid<2>({parameters_.lx, parameters_.ly},
-                                               {parameters_.nx, parameters_.ny});
+    electron_density_ = spark::spatial::UniformGrid<2>({parameters_.lz, parameters_.lr},
+                                                      {parameters_.nz, parameters_.nr});
+    ion_density_ = spark::spatial::UniformGrid<2>({parameters_.lz, parameters_.lr},
+                                                 {parameters_.nz, parameters_.nr});
+    rho_field_ = spark::spatial::UniformGrid<2>({parameters_.lz, parameters_.lr},
+                                               {parameters_.nz, parameters_.nr});
+    phi_field_ = spark::spatial::UniformGrid<2>({parameters_.lz, parameters_.lr},
+                                               {parameters_.nz, parameters_.nr});
 
     electric_field_ = spark::spatial::TUniformGrid<core::TVec<double, 2>, 2>(
-        {parameters_.lx, parameters_.ly}, {parameters_.nx, parameters_.ny});
+        {parameters_.lz, parameters_.lr}, {parameters_.nz, parameters_.nr});
 
     std::vector<spark::particle::TiledBoundary> boundaries = {
-        {{-1, -1}, {static_cast<int>(parameters_.nx - 1), -1}, spark::particle::BoundaryType::Specular},
-        {{0, static_cast<int>(parameters_.ny - 1)}, {static_cast<int>(parameters_.nx - 2), static_cast<int>(parameters_.ny - 1)}, spark::particle::BoundaryType::Specular},
-        {{-1, 0}, {-1, static_cast<int>(parameters_.ny)}, spark::particle::BoundaryType::Absorbing},
-        {{static_cast<int>(parameters_.nx - 1), -1}, {static_cast<int>(parameters_.nx - 1), static_cast<int>(parameters_.ny - 1)}, spark::particle::BoundaryType::Absorbing}
+        {{-1, -1}, {static_cast<int>(parameters_.nz - 1), -1}, spark::particle::BoundaryType::Specular},
+        {{0, static_cast<int>(parameters_.nr - 1)}, {static_cast<int>(parameters_.nz - 2), static_cast<int>(parameters_.nr - 1)}, spark::particle::BoundaryType::Specular},
+        {{-1, 0}, {-1, static_cast<int>(parameters_.nr)}, spark::particle::BoundaryType::Absorbing},
+        {{static_cast<int>(parameters_.nz - 1), -1}, {static_cast<int>(parameters_.nz - 1), static_cast<int>(parameters_.nr - 1)}, spark::particle::BoundaryType::Absorbing}
     };
     tiled_boundary_ = spark::particle::TiledBoundary2D(electric_field_.prop(), boundaries, parameters_.dt);
 }
